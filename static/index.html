@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CampusFest Growth Center</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div id="app">
+  <header class="top">
+    <div class="brand"><span class="logo">GC</span><div><b>Growth Center</b><small>CampusFest · Attendee Growth</small></div></div>
+    <nav id="tabs" class="tabs"></nav>
+    <div class="asof">
+      <label for="asof-date">As of</label>
+      <input type="date" id="asof-date">
+      <div class="jumps" id="jumps"></div>
+    </div>
+    <button id="copilot-toggle" class="btn cream">Copilot</button>
+  </header>
+  <div class="range-row"><input type="range" id="asof-range" min="0" max="100" value="0"><span id="asof-note" class="note"></span></div>
+  <div class="layout">
+    <main id="main"></main>
+    <aside id="copilot" class="copilot">
+      <div class="co-head"><div><b>AI Growth Copilot</b><small id="co-mode"></small></div><button id="co-clear" class="btn small">Clear</button></div>
+      <div id="co-msgs" class="co-msgs"></div>
+      <div id="co-chips" class="co-chips"></div>
+      <form id="co-form" class="co-form"><textarea id="co-input" rows="2" placeholder="Ask about the data, or say: create task to …"></textarea><button class="btn blue" type="submit">Send</button></form>
+    </aside>
+  </div>
+</div>
+<div id="modal" class="modal hidden"></div>
+<div id="toast" class="toast hidden"></div>
+<script src="/app.js"></script>
+</body>
+</html>
