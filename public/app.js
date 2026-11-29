@@ -293,10 +293,10 @@ async function dataTab(m) {
 }
 
 /* ---------------------------------------------------------------- copilot */
-const CHIPS = ['How are we doing vs targets?', 'Which campaigns should we scale or stop?', 'What is the biggest problem right now, and why?', 'What if we move 20k from Paid Social to Student Referrals?', 'Why do people abandon the registration form?', 'List overdue tasks'];
+const CHIPS = ['How are we doing vs targets?', 'Which campaigns should we scale or stop?', 'Which campaign is the biggest problem right now, and why?', 'What if we move 20k from Paid Social to Student Referrals?', 'Why do people abandon the registration form?', 'List overdue tasks'];
 /* One complete workflow, driven by real copilot calls: diagnose -> follow-up -> "data cannot say" -> execute (task) -> execute (campaign) -> verify. */
 const WF = [
-  { t: 'Find the biggest problem', q: 'What is the biggest problem right now, and why?', n: 'Diagnosis tool: metrics vs portfolio and what drives the cost gap.' },
+  { t: 'Find the biggest problem', q: 'Which campaign is the biggest problem right now, and why?', n: 'Diagnosis tool: metrics vs portfolio and what drives the cost gap.' },
   { t: 'Ask a follow-up', q: 'What should we do about it? Give a concrete budget move and tell me what you are unsure about.', n: 'The copilot must remember what "it" is.' },
   { t: 'Test what the data cannot support', q: 'Is the registration form the reason people drop off?', n: 'It should say the data cannot answer that.' },
   { t: 'Execute: draft a task', q: 'Create a task for the most important action.', n: 'Confirm the card: it lands in the Execution tab.' },

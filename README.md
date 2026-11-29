@@ -59,7 +59,7 @@ Tools it can call (`tools.py`, 12): `get_overview`, `get_campaign_metrics`, `get
 
 ## One complete workflow to demo (also available as the *Guided workflow* button in the copilot)
 
-1. **Diagnose:** "What is the biggest problem right now, and why?" -> Creator Partners: cost 2.3x the portfolio; ~65% of the gap is paying more per registration, the rest is weaker conversion; evidence vs assumptions labelled.
+1. **Diagnose:** "Which campaign is the biggest problem right now, and why?" -> Creator Partners: cost 2.3x the portfolio; ~65% of the gap is paying more per registration, the rest is weaker conversion; evidence vs assumptions labelled.
 2. **Follow-up:** "What should we do about it? Give a concrete budget move..." -> keeps context ("it" = Creator Partners), recommends cut/reallocate with numbers and what it is unsure about.
 3. **Data cannot support it:** "Is the registration form the reason people drop off?" -> says the data cannot answer (no web analytics), shows what the data *can* show, proposes an A/B test.
 4. **Execute (task):** "Create a task for the most important action." -> draft card -> **Confirm** -> appears in *Execution* tagged AI-suggested.
