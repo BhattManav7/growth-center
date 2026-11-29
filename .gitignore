@@ -2,3 +2,7 @@
 data/growth.db
 __pycache__/
 *.pyc
+.vercel
+
+.vercel
+.env*

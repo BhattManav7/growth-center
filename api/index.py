@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, urlencode
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import llm  # noqa: E402
-import server  # noqa: E402
+import gc_server as server  # noqa: E402
 
 llm.load_env()
 

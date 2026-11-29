@@ -22,7 +22,7 @@ for k in ("ANTHROPIC_API_KEY", "GEMINI_API_KEY"):
 
 import analytics as A  # noqa: E402
 import db  # noqa: E402
-import server  # noqa: E402
+import gc_server as server  # noqa: E402
 import store  # noqa: E402
 
 

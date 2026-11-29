@@ -1,4 +1,4 @@
-"""CampusFest Growth Center - dependency-free server (Python 3.9+ standard library only).
+"""CampusFest Growth Center - dependency-free server (gc_server.py; not named server.py so Vercel does not mistake it for the app entry) (Python 3.9+ standard library only).
 
 Run:  python server.py            -> http://localhost:8000
 Env:  PORT, ANTHROPIC_API_KEY / GEMINI_API_KEY (optional, see .env.example)

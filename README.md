@@ -10,7 +10,7 @@ A working command center for the attendee campaign: **analytics dashboard + camp
 
 ```bash
 cd growth-center
-python server.py            # http://localhost:8000   (Windows: double-click run.bat)
+python gc_server.py            # http://localhost:8000   (Windows: double-click run.bat)
 python -m unittest discover -s tests -v    # 32 tests
 ```
 
@@ -23,14 +23,14 @@ To rebuild from the spreadsheet: `pip install pandas openpyxl && python scripts/
 
 The repo is Vercel-ready: `public/` is served statically, `api/index.py` is the Python function that handles every `/api/*` call, `vercel.json` wires them together. Vercel functions cannot keep a SQLite file, so **every edit (tasks, spend rows, registrations, targets, thresholds, campaign changes) is stored as an operation in a hosted Redis (Upstash)**; each function instance rebuilds its working copy from the bundled dataset plus that log (`store.py`). Without Redis the app still works but edits are lost when the instance recycles.
 
-1. **Import the repo:** Vercel dashboard -> Add New -> Project -> import `BhattManav7/growth-center`. Framework preset: *Other*. No build command, no output directory.
+1. **Import the repo:** Vercel dashboard -> Add New -> Project -> import `BhattManav7/growth-center`. `vercel.json` sets `framework: null` and `outputDirectory: public`, so no build settings are needed. (Vercel may auto-detect a Python "Services" preset; the `framework: null` override prevents it. The entry point is `api/index.py`; the local server file is deliberately named `gc_server.py` because Vercel treats a root `server.py` as an app entry point.)
 2. **Add persistence:** project -> Storage -> Create/Connect **Upstash Redis** (Marketplace, free plan). Connecting it to the project adds `KV_REST_API_URL` and `KV_REST_API_TOKEN` automatically (`UPSTASH_REDIS_REST_URL/TOKEN` and `REDIS_REST_URL/TOKEN` are also read).
 3. **Add the AI key:** project -> Settings -> Environment Variables -> `GEMINI_API_KEY` (and optionally `GEMINI_MODEL`). Without it the offline analyst answers.
 4. **Deploy.** From then on: edit code -> `git commit` -> `git push` -> Vercel rebuilds and publishes automatically (about a minute). Pull requests get preview URLs.
 
-Notes: chat requests are budgeted to 45 s (`CHAT_BUDGET_S`) and the function `maxDuration` is 60 s, so a slow free-tier model falls back instead of timing out. A "Reset to original dataset" click clears the shared log for every visitor. Other hosts (Render/Railway/Fly) can run `python server.py` unchanged (`Procfile` included; set `HOST=0.0.0.0`).
+Notes: chat requests are budgeted to 45 s (`CHAT_BUDGET_S`) so a slow free-tier model falls back instead of hitting the function time limit (Hobby default is 300 s with Fluid compute). A "Reset to original dataset" click clears the shared log for every visitor. Other hosts (Render/Railway/Fly) can run `python gc_server.py` unchanged (`Procfile` included; set `HOST=0.0.0.0`).
 
-**Verified vs not:** the operation-log persistence (two simulated instances against a fake Upstash server: replay, convergence, interleaved writes, reset, store outage) and the WSGI entry point are covered by `tests/test_vercel.py`. A real Vercel deployment has not been run from this environment, so the first deploy may need small config tweaks (see the build/function logs).
+**Deployed and checked on Vercel (production):** static site, `/api/*`, the dataset bundle, `/tmp`, and the Gemini copilot all work. **Verified in tests:** the operation-log persistence (two simulated instances against a fake Upstash server: replay, convergence, interleaved writes, reset, store outage) and the WSGI entry point are covered by `tests/test_vercel.py`. Redis persistence on Vercel itself needs the Upstash integration connected (marketplace terms must be accepted in the browser).
 
 ## What the brief asked for -> where it is
 
