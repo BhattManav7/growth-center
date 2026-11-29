@@ -154,3 +154,15 @@ input[type=range]{min-height:28px}
   .mbox{padding:20px 14px 14px;max-height:94vh;max-height:94dvh;border-radius:18px}
   .toast{bottom:80px;max-width:92vw}
 }
+
+/* refinement: impact banner, follow-ups, guided workflow */
+.impact{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;background:var(--cream);border-radius:14px;padding:10px 12px;margin:8px 0 2px;font-size:14px;line-height:1.5}
+.fu{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.fu button{border:1.5px solid var(--blue);background:#fff;color:var(--blue);border-radius:999px;padding:4px 10px;font-size:12.5px;font-weight:600;cursor:pointer;text-align:left}
+.fu button:hover{background:var(--pale)}
+.wf{border:2px solid var(--blue);background:var(--cream-2);border-radius:14px;padding:10px 12px;margin-bottom:10px;font-size:13.5px}
+.wf-step{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-top:1px dashed var(--line)}
+.wf-step.done b{color:var(--green)}
+.wf-n{display:inline-block;width:20px;height:20px;line-height:20px;text-align:center;border-radius:50%;background:var(--blue);color:#fff;font-size:12px;font-weight:800}
+.wf-step.done .wf-n{background:var(--green)}
+.co-chips .wf-start{background:var(--blue);color:#fff}

@@ -336,3 +336,98 @@ def recommendations(con, asof):
                      "title": f"Win back {ov_t['waitlisted']} waitlisted and {ov_t['cancelled']} cancelled registrations",
                      "evidence": "Waitlisted/cancelled/interested-only registrations had 0% attendance in the full-period data."})
     return {"asof": asof, "event_started": started, "recommendations": recs}
+
+
+# ---------------------------------------------------------------- diagnosis
+import math
+from statistics import median
+
+
+def _verdict(value, ref, lower_is_better, tol=0.10):
+    if value is None or ref is None or ref == 0:
+        return "n/a"
+    rel = (value - ref) / abs(ref)
+    if abs(rel) <= tol:
+        return "in line"
+    better = (rel < 0) if lower_is_better else (rel > 0)
+    return "better" if better else "worse"
+
+
+def diagnose(con, asof, campaign_id):
+    """Why is this campaign performing the way it is? Compares every funnel/cost metric with the portfolio, splits the cost-per-attendee gap
+    into 'acquisition cost' vs 'conversion to attendance', checks recent pace, and labels what is evidence vs assumption."""
+    cm = campaign_metrics(con, asof)
+    me = next((c for c in cm if c["campaign_id"] == campaign_id), None)
+    if not me:
+        return {"error": f"unknown campaign_id {campaign_id}"}
+    started = event_started(con, asof)
+    pool = [c for c in cm if c["status"] == "active" and c["registered"] > 0]
+    if me not in pool:
+        pool.append(me)
+
+    def val(c, key):
+        if key == "show_up":
+            return c["show_up_rate"] if started else c["expected_showup"]
+        if key == "att_per_reg":
+            return (c["projected_attendees"] / c["registered"]) if c["registered"] else None
+        return c.get(key)
+
+    metrics = [("cost_per_attendee", True, "Cost per attendee"), ("cost_per_registration", True, "Cost per registration"),
+               ("identified_to_registered", False, "Identified -> registered"), ("registered_to_confirmed", False, "Registered -> confirmed"),
+               ("show_up", False, "Show-up (actual)" if started else "Expected show-up (assumption)"), ("opt_out_rate", True, "Email opt-out rate"),
+               ("session_to_start", False, "Sessions -> registration starts")]
+    comp = []
+    for key, low_better, label in metrics:
+        vals = [(val(c, key), c) for c in pool if val(c, key) is not None]
+        if not vals or val(me, key) is None:
+            continue
+        ref = median(v for v, _ in vals)
+        best_v, best_c = (min(vals, key=lambda x: x[0]) if low_better else max(vals, key=lambda x: x[0]))
+        ranked = sorted(vals, key=lambda x: x[0], reverse=not low_better)
+        rank = [c["campaign_id"] for _, c in ranked].index(campaign_id) + 1 if any(c["campaign_id"] == campaign_id for _, c in ranked) else None
+        comp.append({"metric": label, "key": key, "value": val(me, key), "portfolio_median": ref, "best": {"campaign": best_c["campaign_name"], "value": best_v},
+                     "rank": f"{rank} of {len(ranked)}" if rank else None, "verdict": _verdict(val(me, key), ref, low_better)})
+
+    # cost per attendee = cost per registration / attendees per registration  -> which factor explains the gap to the median channel?
+    decomposition = None
+    a, r = val(me, "cost_per_registration"), val(me, "att_per_reg")
+    refa = median([val(c, "cost_per_registration") for c in pool if val(c, "cost_per_registration")] or [None]) if any(val(c, "cost_per_registration") for c in pool) else None
+    refr = median([val(c, "att_per_reg") for c in pool if val(c, "att_per_reg")] or [None]) if any(val(c, "att_per_reg") for c in pool) else None
+    if a and r and refa and refr:
+        ga, gr = math.log(a / refa), -math.log(r / refr)
+        tot = ga + gr
+        share_a = (ga / tot) if abs(tot) > 1e-9 else None
+        decomposition = {
+            "formula": "cost per attendee = cost per registration / attendees per registration",
+            "this_channel": {"cost_per_registration": a, "attendees_per_registration": r},
+            "portfolio_median": {"cost_per_registration": refa, "attendees_per_registration": refr},
+            "gap_vs_median_pct": round((a / r) / (refa / refr) * 100 - 100, 1),
+            "share_of_gap_from_acquisition_cost": round(share_a, 2) if share_a is not None else None,
+            "share_of_gap_from_conversion_to_attendance": round(1 - share_a, 2) if share_a is not None else None,
+            "main_driver": None if share_a is None else (
+                ("acquisition cost (paying more per registration)" if share_a >= 0.5 else "conversion to attendance (fewer registrants turn into attendees)") if tot > 0 else
+                ("lower acquisition cost (paying less per registration)" if share_a >= 0.5 else "stronger conversion to attendance (more registrants turn into attendees)")),
+            "direction": None if share_a is None else ("worse than median" if tot > 0 else "better than median"),
+            "note": "Shares use log-ratios against the portfolio median; if the channel is better than the median the 'gap' is negative (an advantage).",
+        }
+
+    # recent pace: last 3 weeks vs the 3 before (registrations by this channel)
+    wk = weekly_registrations(con, asof, campaign_id)["weeks"]
+    trend = {"available": False, "note": "fewer than 6 weeks of history"}
+    if len(wk) >= 6:
+        last3, prev3 = sum(w["n"] for w in wk[-3:]), sum(w["n"] for w in wk[-6:-3])
+        trend = {"available": True, "last_3_weeks": last3, "previous_3_weeks": prev3,
+                 "change_pct": round((last3 / prev3 - 1) * 100, 1) if prev3 else None,
+                 "note": "the final week may be partial, so treat a small drop as noise"}
+
+    evidence = [f"{me['registered']} registered / {me['confirmed']} confirmed people back these rates" + (" (small sample, interpret with care)" if me["registered"] < 100 else "")]
+    assumptions = []
+    if not started:
+        assumptions.append("Attendance is PROJECTED from expected show-up taken from the previous run, not observed yet.")
+        assumptions.append("Cost per attendee to date is overstated early because registrations keep arriving after spend.")
+    assumptions.append("Associations only: this analysis shows where and how much, not why (no web/UX or audience-quality data).")
+    worse = [c["metric"] for c in comp if c["verdict"] == "worse"]
+    better = [c["metric"] for c in comp if c["verdict"] == "better"]
+    return {"asof": asof, "campaign_id": campaign_id, "campaign": me["campaign_name"], "decision": me["decision"], "event_started": started,
+            "headline": f"{me['campaign_name']}: {me['decision']['label']}; worse than portfolio median on {', '.join(worse) or 'nothing'}; better on {', '.join(better) or 'nothing'}.",
+            "vs_portfolio": comp, "cost_decomposition": decomposition, "recent_pace": trend, "evidence": evidence, "assumptions": assumptions}

@@ -13,7 +13,8 @@ CAMP = {"ambassador": "C01", "paid": "C02", "social": "C02", "creator": "C03", "
 OWNERS = {"meera": "T03", "arjun": "T04", "nisha": "T05", "dev": "T06"}
 
 CANNOT = [
-    (["why do people abandon", "why do users", "why are people", "abandon", "friction", "button", "visually", "ux", "page design", "website", "form design", "load time"],
+    (["why do people abandon", "why do users", "why are people", "abandon", "friction", "button", "visually", "ux", "page design", "website", "form design", "load time",
+      "registration form", "the form", "drop off", "drop-off", "dropping off", "too long", "reason people"],
      "The data cannot tell us WHY people drop off or whether the page/form is the cause: there is no web analytics (clicks on fields, scroll, device, speed) behind the numbers. "
      "What it can show is WHERE the funnel leaks (see below). To find the cause, run an A/B test (e.g. 3-field vs 8-field form) and track start->finish."),
     (["sponsor", "sponsorship", "brand deal"], "This workspace holds attendee-acquisition data only; sponsor data is a separate dataset and is not loaded, so I cannot answer sponsor questions."),
@@ -49,10 +50,24 @@ class Run:
 
 def _camps_in(text):
     found = []
+    for m in re.finditer(r"\bc0[1-7]\b", text):                      # explicit ids (e.g. in a drafted task) keep the thread
+        v = m.group(0).upper()
+        if v not in found:
+            found.append(v)
     for k, v in CAMP.items():
         if k in text and v not in found:
             found.append(v)
     return found
+
+
+def _focus(messages):
+    """What do 'it', 'that campaign', 'its audience' refer to? The most recent earlier message that is about EXACTLY ONE campaign
+    (a reply that lists every channel is not about any one of them)."""
+    for m in reversed(messages[:-1]):
+        cs = _camps_in(m["content"].lower())
+        if len(cs) == 1:
+            return cs
+    return []
 
 
 def _asof_from(text, default):
@@ -73,16 +88,44 @@ def _line(c, started):
             f"cost/attendee {inr(c['cost_per_attendee'])}{su} -> {c['decision']['label']}")
 
 
+
+def _fmt_diag(d):
+    dc = d.get("cost_decomposition") or {}
+    lines = [f"**{d['headline']}**"]
+    for c in d["vs_portfolio"][:7]:
+        v, m = c["value"], c["portfolio_median"]
+        f = (lambda x: pct(x)) if ("->" in c["metric"] or "rate" in c["metric"].lower() or "show-up" in c["metric"].lower()) else (lambda x: inr(x))
+        lines.append(f"- {c['metric']}: {f(v)} vs median {f(m)} ({c['verdict']}, rank {c['rank']})")
+    if dc:
+        lines.append(f"- Cost gap vs median channel: {dc['gap_vs_median_pct']:+.0f}% ({dc['direction']}). Main driver: {dc['main_driver']} "
+                     f"({(dc['share_of_gap_from_acquisition_cost'] or 0):.0%} acquisition cost / {(dc['share_of_gap_from_conversion_to_attendance'] or 0):.0%} conversion).")
+    rp = d.get("recent_pace") or {}
+    if rp.get("available") and rp.get("change_pct") is not None:
+        lines.append(f"- Registration pace, last 3 weeks vs previous 3: {rp['last_3_weeks']} vs {rp['previous_3_weeks']} ({rp['change_pct']:+.0f}%).")
+    lines.append("Evidence: " + "; ".join(d["evidence"]) + ".")
+    lines.append("Assumptions: " + " ".join(d["assumptions"]))
+    return "\n".join(lines)
+
+
+def _worst_campaign(cm):
+    order = {"STOP": 0, "CHANGE": 1}
+    act = [c for c in cm if c["status"] == "active" and c["cost_per_attendee"] is not None]
+    return sorted(act, key=lambda c: (order.get(c["decision"]["label"], 2), -c["cost_per_attendee"]))[0] if act else None
+
+
 def answer(messages, ctx):
     r = Run(ctx)
     q = messages[-1]["content"].lower()
+    q0 = q            # the CURRENT message only: actions (pause, budget, create task) must never be re-triggered by padded context
     prev = " ".join(m["content"].lower() for m in messages[:-1] if m["role"] == "user")
     last_user = next((m["content"].lower() for m in reversed(messages[:-1]) if m["role"] == "user"), "")
+    last_asst = next((m["content"].lower() for m in reversed(messages[:-1]) if m["role"] == "assistant"), "")
     asof = _asof_from(q, ctx["asof"])
     ctx = dict(ctx, asof=asof); r.ctx = ctx
     camps = _camps_in(q)
     note = "\n\n_Offline analyst mode (no LLM key set): answers are computed from the live data by fixed logic. Add an API key for open-ended questions._"
     has = lambda *ws: any(w in q for w in ws)
+    has0 = lambda *ws: any(w in q0 for w in ws)
 
     # follow-ups: short message that only names a campaign -> reuse previous topic keywords
     if camps and len(q.split()) <= 7 and not has("cost", "show", "funnel", "task", "recommend", "why", "target"):
@@ -99,21 +142,62 @@ def answer(messages, ctx):
                     f"- {c['campaign_name']}: {pct(c['start_to_registration'])} of registration starts became registrations" for c in rows)
             return body + note, r.trace
 
+    # 1b) executable decisions: always a DRAFT that the user confirms
+    fcamps = camps or _focus(messages)
+    m_status = re.search(r"\b(pause|stop|halt|resume|reactivate|activate|restart)\b", q0)
+    if m_status and fcamps and not has0("create task", "add task", "recommend", "should we", "what if", "why", "?"):
+        verb = m_status.group(1)
+        status = "paused" if verb in ("pause", "halt") else "stopped" if verb == "stop" else "active"
+        c = r.t("get_campaign_metrics", asof=asof, campaign_id=fcamps[0])["campaigns"][0]
+        res = r.t("propose_campaign_change", campaign_id=fcamps[0], status=status, rationale=f"{c['campaign_name']} is {c['decision']['label']}: " + "; ".join(c["decision"]["reasons"]))
+        if "error" in res:
+            return f"No change drafted: {res['error']}." + note, r.trace
+        return (f"I drafted a change - **not applied yet**. Confirm it in the card below.\n- {c['campaign_name']}: status {c['status']} -> {status}\n- Why: {c['decision']['label']} - " + "; ".join(c["decision"]["reasons"][:2])), r.trace
+    m_bud = re.search(r"(?:set|change|make|raise|increase|reduce|cut|lower)\s+(?:the\s+)?budget(?:\s+(?:of|for))?\s*(.*?)\s+(to|by)\s+(?:inr\s*|rs\.?\s*|₹\s*)?(\d+(?:\.\d+)?)\s*(k|lakh|l)?", q0)
+    if m_bud and (camps or fcamps):
+        cid = (_camps_in(m_bud.group(1)) or fcamps)[0]
+        amt = float(m_bud.group(3)) * (1000 if m_bud.group(4) == "k" else 100000 if m_bud.group(4) in ("lakh", "l") else 1)
+        c = r.t("get_campaign_metrics", asof=asof, campaign_id=cid)["campaigns"][0]
+        new = amt if m_bud.group(2) == "to" else (c["budget_inr"] + amt if has("raise", "increase") else c["budget_inr"] - amt)
+        res = r.t("propose_campaign_change", campaign_id=cid, budget_inr=max(new, 0), rationale=f"{c['campaign_name']} is {c['decision']['label']}; spend to date {inr(c['spend'])} of {inr(c['budget_inr'])} plan.")
+        if "error" in res:
+            return f"No change drafted: {res['error']}." + note, r.trace
+        return f"I drafted a budget change - **not applied yet**. Confirm it in the card below.\n- {c['campaign_name']}: plan budget {inr(c['budget_inr'])} -> {inr(max(new, 0))}", r.trace
+    m_task = re.search(r"(?:mark|set|move)\s+task\s*#?(\d+)\s+(?:as\s+|to\s+)?(done|complete|completed|doing|in progress|todo|to do)", q0)
+    if m_task:
+        st = {"done": "done", "complete": "done", "completed": "done", "doing": "doing", "in progress": "doing", "todo": "todo", "to do": "todo"}[m_task.group(2)]
+        res = r.t("propose_task_update", task_id=int(m_task.group(1)), status=st, rationale="Requested by the user in chat.")
+        if "error" in res:
+            return f"No change drafted: {res['error']}." + note, r.trace
+        return f"I drafted a task update - **not applied yet**. Confirm it in the card below.\n- Task #{m_task.group(1)}: {res['proposal']['current'].get('status')} -> {st}", r.trace
+
+    # 1c) diagnosis of one campaign ("why is X bad", "what's wrong with X", "biggest problem")
+    if has0("diagnos", "what's wrong", "whats wrong", "what is wrong", "biggest problem", "worst campaign", "why is", "why are", "underperform", "root cause") and not has0("task"):
+        target = fcamps[0] if fcamps else None
+        if not target:
+            w = _worst_campaign(r.t("get_campaign_metrics", asof=asof)["campaigns"])
+            target = w["campaign_id"] if w else None
+        if target:
+            d = r.t("diagnose_campaign", asof=asof, campaign_id=target)
+            if "error" not in d:
+                return _fmt_diag(d) + note, r.trace
+
     # 2) task creation (always a draft -> user confirms)
-    if has("create task", "add task", "make a task", "new task", "remind", "assign", "create a task", "add a task"):
+    if has0("create task", "add task", "make a task", "new task", "remind", "assign", "create a task", "add a task"):
         title = re.sub(r"^(please\s+)?(create|add|make)( a| an)?( new)? task( to| for| about|:)?\s*", "", messages[-1]["content"].strip(), flags=re.I) or "Follow up"
         title = title[:120][0].upper() + title[1:]
         owner = next((OWNERS[k] for k in OWNERS if k in q), None)
-        tcamps = camps or _camps_in(last_user)          # "its audience" -> the campaign discussed in the previous question
+        tcamps = camps or _focus(messages)          # "it / that campaign" -> the campaign the conversation was last about
         args = {"title": title, "campaign_id": tcamps[0] if tcamps else None, "owner_id": owner, "priority": "high" if has("urgent", "high", "asap") else "medium"}
-        evidence = "Requested by the user in chat."
+        evidence, cname = "Requested by the user in chat.", None
         if tcamps:
             c = r.t("get_campaign_metrics", asof=asof, campaign_id=tcamps[0])["campaigns"][0]
+            cname = c["campaign_name"]
             evidence = f"{c['campaign_name']} is {c['decision']['label']}: " + "; ".join(c["decision"]["reasons"])
         args["rationale"] = evidence
         res = r.t("propose_task", **args)
         p = res["proposal"]
-        return (f"I drafted a task - **not saved yet**. Please confirm it in the card below.\n- Title: {p['title']}\n- Campaign: {p['campaign_id'] or 'general'}\n"
+        return (f"I drafted a task - **not saved yet**. Please confirm it in the card below.\n- Title: {p['title']}\n- Campaign: {(p['campaign_id'] + ' (' + cname + ')') if p['campaign_id'] else 'general'}\n"
                 f"- Owner: {p['owner_id'] or 'unassigned'}\n- Due: {p['due_date']} - Priority: {p['priority']}\n- Evidence: {p['evidence']}"), r.trace
 
     # 3) task list

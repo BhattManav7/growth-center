@@ -210,6 +210,83 @@ class TestChat(Base):
         self.assertIn("ASSUMPTIONS", r["reply"])
 
 
+class TestRefinements(Base):
+    def chat(self, msgs, asof="2025-03-20"):
+        s, r = api(self.port, "POST", "/api/chat", {"asof": asof, "messages": msgs})
+        self.assertEqual(s, 200)
+        return r
+
+    def test_diagnosis_decomposes_the_cost_gap(self):
+        d = A.diagnose(db.connect(), "2025-03-20", "C03")
+        dc = d["cost_decomposition"]
+        self.assertAlmostEqual(dc["share_of_gap_from_acquisition_cost"] + dc["share_of_gap_from_conversion_to_attendance"], 1.0, places=1)
+        self.assertEqual(dc["direction"], "worse than median")
+        self.assertIn("acquisition", dc["main_driver"])
+        self.assertTrue(any(c["verdict"] == "worse" for c in d["vs_portfolio"]))
+        self.assertTrue(d["assumptions"] and d["evidence"])
+        good = A.diagnose(db.connect(), "2025-04-20", "C05")["cost_decomposition"]
+        self.assertEqual(good["direction"], "better than median")
+        self.assertTrue(good["main_driver"].startswith(("lower", "stronger")))
+
+    def test_campaign_and_task_change_proposals_are_drafts_only(self):
+        ctx = {"asof": "2025-03-20", "proposals": []}
+        r = tools.run_tool("propose_campaign_change", {"campaign_id": "C03", "status": "paused", "budget_inr": 20000, "rationale": "x"}, ctx)
+        self.assertEqual(r["status"], "pending_user_confirmation")
+        self.assertEqual(ctx["proposals"][0]["kind"], "campaign_change")
+        self.assertEqual(db.connect().execute("SELECT status FROM campaigns WHERE campaign_id='C03'").fetchone()[0], "active")   # not applied
+        self.assertIn("error", tools.run_tool("propose_campaign_change", {"campaign_id": "C03", "status": "active", "rationale": "x"}, ctx))
+        self.assertIn("error", tools.run_tool("propose_campaign_change", {"campaign_id": "C03", "status": "bogus", "rationale": "x"}, ctx))
+        self.assertIn("error", tools.run_tool("propose_task_update", {"task_id": 999, "status": "done", "rationale": "x"}, ctx))
+        tools.run_tool("propose_task_update", {"task_id": 3, "status": "doing", "rationale": "x"}, ctx)
+        self.assertEqual(db.connect().execute("SELECT status FROM tasks WHERE task_id=3").fetchone()[0], "todo")
+
+    def test_ai_confirmed_changes_are_attributed_in_the_audit_log(self):
+        api(self.port, "PATCH", "/api/campaigns/C03", {"status": "paused", "via": "ai"})
+        s, a = api(self.port, "GET", "/api/audit")
+        self.assertEqual(a["log"][0]["actor"], "ai-confirmed")
+
+    def test_followup_suggestions_are_contextual(self):
+        r = self.chat([{"role": "user", "content": "What is the biggest problem right now?"}])
+        self.assertTrue(r["followups"])
+        self.assertTrue(any("Creator Partners" in f for f in r["followups"]))
+
+    def test_complete_workflow_diagnose_followup_execute_verify(self):
+        h = [{"role": "user", "content": "What is the biggest problem right now, and why?"}]
+        r1 = self.chat(h)
+        self.assertIn("Creator Partners", r1["reply"]); self.assertIn("Main driver", r1["reply"])
+        h += [{"role": "assistant", "content": r1["reply"]}, {"role": "user", "content": "pause it"}]       # follow-up: "it" = Creator Partners
+        r2 = self.chat(h)
+        self.assertEqual(r2["proposals"][0]["kind"], "campaign_change"); self.assertEqual(r2["proposals"][0]["campaign_id"], "C03")
+        before_port = A.campaign_metrics(db.connect(), "2025-03-20", "C05")[0]["portfolio_cost_per_attendee"]
+        self.assertEqual(db.connect().execute("SELECT status FROM campaigns WHERE campaign_id='C03'").fetchone()[0], "active")  # still a draft
+        p = r2["proposals"][0]
+        s, _ = api(self.port, "PATCH", "/api/campaigns/C03", {**p["changes"], "via": "ai"})                 # the user clicks Confirm
+        self.assertEqual(s, 200)
+        con = db.connect()
+        after = A.campaign_metrics(con, "2025-03-20", "C03")[0]
+        self.assertEqual(after["decision"]["label"], "PAUSED")
+        # spent money does not vanish when a channel is paused, but the active-only portfolio benchmark every other channel is judged against changes
+        self.assertNotEqual(A.campaign_metrics(con, "2025-03-20", "C05")[0]["portfolio_cost_per_attendee"], before_port)
+        r3 = self.chat(h + [{"role": "assistant", "content": r2["reply"]}, {"role": "user", "content": "what about creator partners now?"}])
+        self.assertIn("PAUSED", r3["reply"])
+
+    def test_that_campaign_resolves_to_the_last_single_campaign_not_a_list(self):
+        h = [{"role": "user", "content": "What is the biggest problem right now?"}]
+        r1 = self.chat(h)
+        h += [{"role": "assistant", "content": r1["reply"]}, {"role": "user", "content": "Why do people drop off on the registration form?"}]
+        r2 = self.chat(h)                       # this reply lists EVERY campaign's funnel rates: it must not become the 'focus'
+        self.assertGreater(r2["reply"].count("Campus Ambassadors") + r2["reply"].count("Paid Social"), 0)
+        h += [{"role": "assistant", "content": r2["reply"]}, {"role": "user", "content": "Pause that campaign."}]
+        r3 = self.chat(h)
+        self.assertEqual(r3["proposals"][0]["campaign_id"], "C03")
+
+    def test_offline_budget_and_task_update_proposals(self):
+        r = self.chat([{"role": "user", "content": "reduce budget of paid social by 10k"}])
+        self.assertEqual(r["proposals"][0]["changes"]["budget_inr"], 50000.0)
+        r = self.chat([{"role": "user", "content": "mark task 3 as done"}])
+        self.assertEqual(r["proposals"][0]["kind"], "task_update")
+
+
 class StubAnthropic(BaseHTTPRequestHandler):
     calls = []
 

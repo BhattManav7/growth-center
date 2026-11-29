@@ -30,6 +30,8 @@ def load_env():
 
 
 def provider():
+    if os.environ.get("GC_FORCE_OFFLINE") == "1":        # demos / UI tests without spending LLM quota
+        return "offline"
     if os.environ.get("ANTHROPIC_API_KEY"):
         return "anthropic"
     if os.environ.get("GEMINI_API_KEY"):
@@ -126,6 +128,43 @@ def run_gemini(messages, ctx, model):
     return "I could not finish the analysis within the tool-call budget. Please narrow the question.", trace
 
 
+# ------------------------------------------------------------------ follow-up suggestions
+def suggest_followups(reply, trace, proposals):
+    """Context-aware next questions (shown as chips). Heuristic on the tools used and campaigns mentioned - no extra model call."""
+    import db
+    low = (reply or "").lower()
+    used = [t.get("tool") for t in trace]
+    try:
+        con = db.connect()
+        names = [r["campaign_name"] for r in db.rows(con, "SELECT campaign_name FROM campaigns ORDER BY campaign_id")]
+        con.close()
+    except Exception:
+        names = []
+    mentioned = [n for n in names if n.lower() in low]
+    out = []
+    if any(w in low for w in ("can't answer", "cannot answer", "data can't", "not in the dataset", "no data on")):
+        out.append("What can the data show instead?")
+    if proposals:
+        out.append("What else should we do about it?")
+    if "diagnose_campaign" in used and mentioned:
+        n = mentioned[0]
+        out += [f"What should we do about {n}?", f"Pause {n}" if ("stop" in low or "cut" in low) else f"Compare {n} with the best channel"]
+    elif "get_recommendations" in used:
+        out += ["Create a task for the top action", "What if we move 20k from the weakest to the strongest channel?"]
+    elif "simulate_reallocation" in used:
+        out += ["Create a task to make this budget move", "Which channel has the most headroom?"]
+    elif "get_overview" in used:
+        out += ["Where is the biggest bottleneck?", "Which channels should we scale or stop?"]
+    elif mentioned:
+        out += [f"Why is {mentioned[0]} performing like this?", f"What should we do about {mentioned[0]}?"]
+    out += ["How are we doing vs targets?", "Which channels should we scale or stop?"]
+    seen, res = set(), []
+    for q in out:
+        if q not in seen:
+            seen.add(q); res.append(q)
+    return res[:3]
+
+
 # ------------------------------------------------------------------ grounding check
 _DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b|\b20\d\d\b")
 _NUM = re.compile(r"(?<![\w.])(\d[\d,]*(?:\.\d+)?)(\s?%|\s?k\b|\s?x\b)?", re.I)
@@ -212,4 +251,4 @@ def chat(messages, asof):
     if used == "anthropic":
         model_used = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-5-5")
     unverified = check_numbers(reply, ctx.get("evidence", [])) if used != "offline" else []
-    return {"reply": reply, "mode": used, "model": model_used, "note": note, "tool_trace": trace, "proposals": ctx["proposals"], "unverified_numbers": unverified, "asof": asof}
+    return {"reply": reply, "mode": used, "model": model_used, "note": note, "tool_trace": trace, "proposals": ctx["proposals"], "unverified_numbers": unverified, "followups": suggest_followups(reply, trace, ctx["proposals"]), "asof": asof}

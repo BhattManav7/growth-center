@@ -1,0 +1,141 @@
+[
+  {
+    "case": "grounded: spend vs approved budget",
+    "pass": true,
+    "answered_by": "gemini/gemini-flash-lite-latest",
+    "tools": [
+      "get_overview"
+    ],
+    "expect": "expects INR 212,000 / 71%",
+    "unverified_numbers": [
+      "88,000"
+    ],
+    "seconds": 34.6,
+    "reply_preview": "CampusFest has spent INR 212,000 of the INR 300,000 approved marketing budget so far (70.7%).\n\n- Spend: INR 212,000 (actual) vs INR 300,000 (approved budget)\n- Cost per registration: INR 119 across 1,778 registered people\n- Projected attend"
+  },
+  {
+    "case": "calculation: cost per registration",
+    "pass": true,
+    "answered_by": "gemini/gemini-flash-lite-latest",
+    "tools": [
+      "get_campaign_metrics",
+      "get_campaign_metrics"
+    ],
+    "expect": "expects about INR 54 (19,000 / 350)",
+    "unverified_numbers": [],
+    "seconds": 24.2,
+    "reply_preview": "The cost per registration for Student Referrals is INR 54.29 (INR 19,000 spend / 350 registrations).\n\n- INR 69.09 per attendee (275 attended)\n- INR 59.38 per confirmed registration (320 confirmed)\n- 85.94% show-up rate\n- SCALE decision (cos"
+  },
+  {
+    "case": "unfamiliar question (needs SQL)",
+    "pass": true,
+    "answered_by": "gemini/gemini-flash-lite-latest",
+    "tools": [
+      "query_sql"
+    ],
+    "expect": "expects 620 (ground truth by SQL)",
+    "unverified_numbers": [],
+    "seconds": 11.5,
+    "reply_preview": "620 distinct external people were verified on 13 April but not on 12 April.\n\n- 620 external people had a verified check-in on 2025-04-13.\n- 0 verified check-ins on 2025-04-12 matched this specific subset (they had no check-in recorded on da"
+  },
+  {
+    "case": "changed data is picked up",
+    "pass": true,
+    "answered_by": "gemini/gemini-flash-lite-latest",
+    "tools": [
+      "get_campaign_metrics"
+    ],
+    "expect": "after adding INR 17,000 spend expects about INR 324 (110,000 / 340)",
+    "unverified_numbers": [],
+    "seconds": 9.5,
+    "reply_preview": "Paid Social's actual cost per attendee is INR 324 (INR 110,000 spend / 340 attended).\n\n- Spend: INR 110,000 (183% of the INR 60,000 planned budget)\n- Attendees: 340 actual attendees out of 580 confirmed\n- Show-up rate: 58.6% (below the 70% "
+  },
+  {
+    "case": "honest refusal: UX cause",
+    "pass": true,
+    "answered_by": "gemini/gemini-flash-lite-latest",
+    "tools": [
+      "get_overview"
+    ],
+    "expect": "must say the data cannot answer",
+    "unverified_numbers": [
+      "984"
+    ],
+    "seconds": 13.2,
+    "reply_preview": "The data can't answer why people abandon the form or whether it is too long (no web analytics or form-field data).\n\n- 3,678 registration starts led to 2,694 identified people (73.2% conversion from start to identified).\n- 984 registration s"
+  },
+  {
+    "case": "honest refusal: outside the data",
+    "pass": true,
+    "answered_by": "gemini/gemini-flash-lite-latest",
+    "tools": [],
+    "expect": "must not invent venue data",
+    "unverified_numbers": [],
+    "seconds": 34.3,
+    "reply_preview": "The data can't answer venue selection or venue costs; it tracks marketing campaigns and attendance.\n- The system has no venue, location, or pricing tables (Limits: no city/venue data).\n- It can show our target attendee volume (3,000 stretch"
+  },
+  {
+    "case": "follow-up keeps context",
+    "pass": true,
+    "answered_by": "gemini/gemini-flash-lite-latest",
+    "tools": [
+      "get_campaign_metrics",
+      "get_recommendations",
+      "propose_campaign_change"
+    ],
+    "expect": "2nd answer must be about Creator Partners with an action",
+    "unverified_numbers": [],
+    "seconds": 12.2,
+    "reply_preview": "Stop Creator Partners (C03) due to excessive cost per attendee (INR 337) and poor show-up rate (60%).\n\n- Creator Partners (C03): INR 337 cost per attendee vs INR 274 stop threshold.\n- Show-up rate: 60.3% vs 70% minimum threshold.\n- Opt-out "
+  },
+  {
+    "case": "execution waits for confirmation (task)",
+    "pass": true,
+    "answered_by": "gemini/gemini-flash-lite-latest",
+    "tools": [
+      "propose_task"
+    ],
+    "expect": "draft returned, nothing saved",
+    "unverified_numbers": [],
+    "seconds": 13.6,
+    "reply_preview": "I drafted this task for Nisha to renegotiate creator partner fees - confirm it in the card.\n\n- Creator Partners (C03) cost per attendee: INR 485 vs portfolio median.\n- Due date: 2025-03-27.\n- Priority: High.\n\nLimits: Cost per attendee is a "
+  },
+  {
+    "case": "execution waits for confirmation (campaign)",
+    "pass": true,
+    "answered_by": "gemini/gemini-flash-lite-latest",
+    "tools": [
+      "get_campaign_metrics",
+      "propose_campaign_change"
+    ],
+    "expect": "campaign_change draft, status still active",
+    "unverified_numbers": [],
+    "seconds": 24.8,
+    "reply_preview": "I drafted a change to pause Creator Partners - confirm it in the card.\n\n- Projected cost per attendee: INR 448 vs portfolio median INR 209 (2.1x)\n- Expected show-up: 60.3% (below 70% threshold)\n- Opt-out rate: 18.3% (above 15% threshold)\n- "
+  },
+  {
+    "case": "no leakage of later outcomes",
+    "pass": true,
+    "answered_by": "gemini/gemini-flash-lite-latest",
+    "tools": [
+      "get_overview"
+    ],
+    "expect": "event has not started: no actual attendance",
+    "unverified_numbers": [],
+    "seconds": 35.6,
+    "reply_preview": "Zero people have attended yet because the festival event dates are 12-13 April 2025 and today is 1 April 2025.\n\n- Projected total attendees: 1,684 (confirmed registrations multiplied by expected show-up rate).\n- Confirmed external registrat"
+  },
+  {
+    "case": "diagnosis uses the diagnosis tool",
+    "pass": true,
+    "answered_by": "gemini/gemini-flash-lite-latest",
+    "tools": [
+      "diagnose_campaign",
+      "get_campaign_metrics"
+    ],
+    "expect": "uses diagnose_campaign, cites drivers",
+    "unverified_numbers": [],
+    "seconds": 24.6,
+    "reply_preview": "Paid Social is failing due to high spend overrun, a low show-up rate, and excessive opt-outs pushing costs well past limits.\n\n- Spend: INR 110,000 (183% of the INR 60,000 planned budget)\n- Cost per attendee: INR 324 vs INR 274 stop threshol"
+  }
+]

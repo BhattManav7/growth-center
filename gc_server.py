@@ -119,7 +119,7 @@ def h_patch_campaign(con, q, body, cid):
     if not sets:
         raise ApiError("nothing to update")
     con.execute(f"UPDATE campaigns SET {', '.join(sets)} WHERE campaign_id=?", args + [cid])
-    db.audit(con, "user", "campaign_update", f"{cid}: {body}")
+    db.audit(con, "ai-confirmed" if body.get("via") == "ai" else "user", "campaign_update", f"{cid}: { {k: v for k, v in body.items() if k != 'via'} }")
     return db.one(con, "SELECT * FROM campaigns WHERE campaign_id=?", (cid,))
 
 
@@ -207,7 +207,7 @@ def h_task_patch(con, q, body, tid):
         raise ApiError("nothing to update")
     f["updated_at"] = db.now_str()
     con.execute(f"UPDATE tasks SET {', '.join(k + '=?' for k in f)} WHERE task_id=?", list(f.values()) + [tid])
-    db.audit(con, "user", "task_update", f"{tid}: {f}")
+    db.audit(con, "ai-confirmed" if body.get("via") == "ai" else "user", "task_update", f"{tid}: {f}")
     return db.one(con, "SELECT * FROM tasks WHERE task_id=?", (tid,))
 
 

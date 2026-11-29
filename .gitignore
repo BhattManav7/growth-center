@@ -6,3 +6,5 @@ __pycache__/
 
 .vercel
 .env*
+node_modules/
+tests/ui/node_modules/

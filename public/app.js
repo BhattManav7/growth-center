@@ -80,7 +80,36 @@ async function render() {
   const m = $('#main'); m.style.opacity = .6;
   try { await ({ overview, campaigns, decisions, execution, data: dataTab }[S.tab])(m); } catch (e) { m.innerHTML = `<div class="callout warn">Error: ${esc(e.message)}</div>`; }
   wrapTables(m);
+  if (S.impact) { m.insertAdjacentHTML('afterbegin', impactHtml()); const x = $('#impact-x'); if (x) x.onclick = () => { S.impact = null; render(); }; }
   m.style.opacity = 1;
+}
+
+/* Visible proof that data changes flow into the analytics: snapshot before/after any change and show the difference. */
+async function snap() {
+  const [o, c] = await Promise.all([api(`/api/overview?asof=${S.asof}`), api(`/api/campaigns?asof=${S.asof}`)]);
+  return { o, c: c.campaigns };
+}
+function impactOf(a, b, label) {
+  const ta = a.o.totals, tb = b.o.totals, rows = [];
+  const add = (name, x, y, f) => { if (x !== y && !(x == null && y == null) && !(typeof x === 'number' && typeof y === 'number' && Math.abs(x - y) < 1e-9)) rows.push(`${name} ${f(x)} → <b>${f(y)}</b>`); };
+  add('Spend', ta.spend, tb.spend, inr); add('Registered', ta.registered, tb.registered, fmt); add('Confirmed', ta.confirmed, tb.confirmed, fmt);
+  add(ta.event_started ? 'Attended' : 'Projected attendees', ta.event_started ? ta.attended_all_external : ta.projected_total, tb.event_started ? tb.attended_all_external : tb.projected_total, fmt);
+  add('Cost / attendee', ta.cost_per_attendee, tb.cost_per_attendee, inr);
+  const dec = [];
+  b.c.forEach(cb => { const ca = a.c.find(x => x.campaign_id === cb.campaign_id); if (ca && ca.decision.label !== cb.decision.label) dec.push(`${esc(cb.campaign_name)}: ${ca.decision.label} → <b>${cb.decision.label}</b>`); });
+  return { label, rows, dec, at: new Date().toLocaleTimeString() };
+}
+function impactHtml() {
+  const i = S.impact;
+  return `<div class="impact"><div><b>${esc(i.label)}</b> <span class="muted small">(${esc(i.at)}, saved)</span><br>${i.rows.length ? i.rows.join(' · ') : 'No change to the headline metrics.'}${i.dec.length ? '<br>Decisions: ' + i.dec.join(' · ') : ''}</div><button id="impact-x" class="btn small" type="button" aria-label="Dismiss">✕</button></div>`;
+}
+async function withImpact(label, action) {
+  const before = await snap();
+  const res = await action();
+  const after = await snap();
+  S.impact = impactOf(before, after, label);
+  render();
+  return res;
 }
 
 /* ---------------------------------------------------------------- overview */
@@ -153,9 +182,11 @@ async function campaignModal(c, st) {
    <div class="row" style="margin-top:14px"><button class="btn blue" id="m-save">Save changes</button><button class="btn" id="m-task">Create task from this</button><button class="btn" id="m-close">Close</button></div>`);
   $('#m-close').onclick = closeModal;
   $('#m-save').onclick = guard(async () => {
-    await api(`/api/campaigns/${c.campaign_id}`, { method: 'PATCH', body: { status: $('#m-status').value, budget_inr: +$('#m-budget').value, owner_id: $('#m-owner').value } });
-    await api(`/api/rules/${c.campaign_id}`, { method: 'PATCH', body: { scale_max: +$('#r-scale').value, stop_min: +$('#r-stop').value, showup_min: +$('#r-su').value / 100, optout_max: +$('#r-oo').value / 100 } });
-    closeModal(); toast('Saved. All analytics recalculated.'); const mt = await api('/api/meta'); S.meta = mt; render();
+    const body = { status: $('#m-status').value, budget_inr: +$('#m-budget').value, owner_id: $('#m-owner').value };
+    const rule = { scale_max: +$('#r-scale').value, stop_min: +$('#r-stop').value, showup_min: +$('#r-su').value / 100, optout_max: +$('#r-oo').value / 100 };
+    closeModal();
+    await withImpact(`${c.campaign_name} updated`, async () => { await api(`/api/campaigns/${c.campaign_id}`, { method: 'PATCH', body }); await api(`/api/rules/${c.campaign_id}`, { method: 'PATCH', body: rule }); });
+    S.meta = await api('/api/meta'); toast('Saved. All analytics recalculated.');
   });
   $('#m-task').onclick = () => { closeModal(); taskModal({ title: `${c.decision.label === 'STOP' ? 'Cut' : c.decision.label === 'SCALE' ? 'Scale' : 'Fix'}: ${c.campaign_name}`, campaign_id: c.campaign_id, owner_id: c.owner_id, evidence: c.decision.reasons.join('; '), source: 'rule' }); };
 }
@@ -254,7 +285,7 @@ async function dataTab(m) {
     <div class="row" style="margin-top:10px"><button class="btn red" id="reset">Reset to original dataset</button></div>`)}</div>`;
   const submit = (id, path, ok) => $(id, m).onsubmit = guard(async e => {
     e.preventDefault(); const body = Object.fromEntries([...new FormData(e.target)].filter(([, v]) => v !== '').map(([k, v]) => [k, v]));
-    const r = await api(path, { method: 'POST', body }); toast(ok(r)); render();
+    const r = await withImpact('Data change applied', () => api(path, { method: 'POST', body })); toast(ok(r));
   });
   submit('#f-spend', '/api/data/spend', () => 'Row added - analytics updated'); submit('#f-regs', '/api/data/registrations', r => `${r.added} registrations added`);
   submit('#f-att', '/api/data/attendance', r => `${r.added} of ${r.requested} marked attended`); submit('#f-tg', '/api/data/targets', () => 'New target version saved');
@@ -262,44 +293,90 @@ async function dataTab(m) {
 }
 
 /* ---------------------------------------------------------------- copilot */
-const CHIPS = ['How are we doing vs targets?', 'Which campaigns should we scale or stop?', 'Why is Paid Social underperforming?', 'What if we move 20k from Paid Social to Student Referrals?', 'Why do people abandon the registration form?', 'List overdue tasks'];
+const CHIPS = ['How are we doing vs targets?', 'Which campaigns should we scale or stop?', 'What is the biggest problem right now, and why?', 'What if we move 20k from Paid Social to Student Referrals?', 'Why do people abandon the registration form?', 'List overdue tasks'];
+/* One complete workflow, driven by real copilot calls: diagnose -> follow-up -> "data cannot say" -> execute (task) -> execute (campaign) -> verify. */
+const WF = [
+  { t: 'Find the biggest problem', q: 'What is the biggest problem right now, and why?', n: 'Diagnosis tool: metrics vs portfolio and what drives the cost gap.' },
+  { t: 'Ask a follow-up', q: 'What should we do about it? Give a concrete budget move and tell me what you are unsure about.', n: 'The copilot must remember what "it" is.' },
+  { t: 'Test what the data cannot support', q: 'Is the registration form the reason people drop off?', n: 'It should say the data cannot answer that.' },
+  { t: 'Execute: draft a task', q: 'Create a task for the most important action.', n: 'Confirm the card: it lands in the Execution tab.' },
+  { t: 'Execute: change the campaign', q: 'Pause that campaign.', n: 'Confirm: status changes and every number recalculates (impact banner).' },
+  { t: 'Verify the result', q: 'What changed? Re-check cost per attendee and the scale / stop decisions.', n: 'Answers from the updated data.' },
+];
 function md(s) {
   let h = esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/_(.+?)_/g, '<i>$1</i>');
   const lines = h.split('\n'), out = []; let inList = false;
   for (const l of lines) { if (/^\s*[-•] /.test(l)) { if (!inList) { out.push('<ul>'); inList = true; } out.push('<li>' + l.replace(/^\s*[-•] /, '') + '</li>'); } else { if (inList) { out.push('</ul>'); inList = false; } out.push(l ? l + '<br>' : ''); } }
   if (inList) out.push('</ul>'); return out.join('');
 }
+const wfHtml = () => !S.wf ? '' : `<div class="wf"><div class="row sb"><b>Guided workflow</b><button class="btn small" data-wf="exit" type="button">Exit</button></div>
+  <div class="small muted">Each step runs a real copilot call on live data. Work through them in order.</div>
+  ${WF.map((s, i) => `<div class="wf-step ${S.wf.done.includes(i) ? 'done' : ''}"><div><span class="wf-n">${i + 1}</span> <b>${esc(s.t)}</b><div class="small muted">${esc(s.n)}</div></div><button class="btn small ${S.wf.done.includes(i) ? '' : 'blue'}" data-wf="${i}" type="button">${S.wf.done.includes(i) ? 'Re-run' : 'Run'}</button></div>`).join('')}
+  <div class="small"><a href="#execution" data-go="execution">See the result in the Execution tab</a></div></div>`;
 function renderChat() {
   const box = $('#co-msgs');
-  if (!S.chat.length) box.innerHTML = `<div class="msg bot">Hi, I'm your Growth Copilot. I answer from the <b>live campaign data</b> (as of ${esc(S.asof)}), run calculations, recommend scale / change / stop, and can <b>draft tasks for you to confirm</b>. I will say so when the data can't answer.</div>`;
-  else box.innerHTML = S.chat.map((m, i) => m.role === 'user' ? `<div class="msg user">${esc(m.content)}</div>` :
-    `<div class="msg bot">${md(m.content)}${(m.unv && m.unv.length) ? `<div class="small muted">Check: not returned verbatim by a data call (proposed, derived or unverified): ${esc(m.unv.join(', '))}</div>` : ''}${m.note ? `<div class="small muted">${esc(m.note)}</div>` : ''}${(m.proposals || []).map((p, j) => proposalHtml(p, i, j)).join('')}</div>`).join('');
+  const last = S.chat.length - 1;
+  const greet = `<div class="msg bot">Hi, I'm your Growth Copilot. I answer from the <b>live campaign data</b> (as of ${esc(S.asof)}), run calculations and diagnoses, recommend scale / change / stop, and can <b>draft tasks and campaign changes for you to confirm</b>. I will say so when the data can't answer.</div>`;
+  box.innerHTML = wfHtml() + (!S.chat.length ? greet : S.chat.map((m, i) => m.role === 'user' ? `<div class="msg user">${esc(m.content)}</div>` :
+    `<div class="msg bot">${md(m.content)}${(m.unv && m.unv.length) ? `<div class="small muted">Check: not returned verbatim by a data call (proposed, derived or unverified): ${esc(m.unv.join(', '))}</div>` : ''}${m.note ? `<div class="small muted">${esc(m.note)}</div>` : ''}${(m.proposals || []).map((p, j) => proposalHtml(p, i, j)).join('')}${(i === last && m.followups && m.followups.length) ? `<div class="fu">${m.followups.map(f => `<button type="button" data-fu="${esc(f)}">${esc(f)}</button>`).join('')}</div>` : ''}</div>`).join(''));
   box.scrollTop = box.scrollHeight;
   $$('[data-act]', box).forEach(b => b.onclick = guard(async () => {
     const [i, j] = [+b.dataset.i, +b.dataset.j], p = S.chat[i].proposals[j];
-    if (b.dataset.act === 'confirm') { await api('/api/tasks', { method: 'POST', body: p }); p.done = 'Saved to Execution tracker'; toast('Task created'); if (S.tab === 'execution') render(); }
-    else p.done = 'Dismissed'; renderChat();
+    if (b.dataset.act === 'confirm') await confirmProposal(p); else p.done = 'Dismissed';
+    renderChat();
   }));
+  $$('[data-fu]', box).forEach(b => b.onclick = () => send(b.dataset.fu));
+  $$('[data-wf]', box).forEach(b => b.onclick = () => {
+    if (b.dataset.wf === 'exit') { S.wf = null; renderChat(); return; }
+    const i = +b.dataset.wf; if (!S.wf.done.includes(i)) S.wf.done.push(i); send(WF[i].q);
+  });
+  $$('[data-go]', box).forEach(a => a.onclick = e => { e.preventDefault(); S.tab = a.dataset.go; renderTabs(); render(); if (isSmall()) toggleCopilot(false); });
 }
-const proposalHtml = (p, i, j) => `<div class="prop"><div class="t">Proposed task (not saved)</div><div>${esc(p.title)}</div><div class="small">Owner ${esc(p.owner_id || '–')} · due ${esc(p.due_date)} · ${esc(p.priority)} · ${esc(p.campaign_id || 'general')}</div><div class="small muted">${esc(p.evidence)}</div>
-  ${p.done ? `<div class="small"><b>${esc(p.done)}</b></div>` : `<div class="row"><button class="btn small blue" data-act="confirm" data-i="${i}" data-j="${j}">Confirm &amp; create</button><button class="btn small" data-act="dismiss" data-i="${i}" data-j="${j}">Dismiss</button></div>`}</div>`;
+async function confirmProposal(p) {
+  const kind = p.kind || 'task';
+  if (kind === 'campaign_change') {
+    await withImpact(`${p.campaign_name} changed (AI suggestion, confirmed by you)`, () => api(`/api/campaigns/${p.campaign_id}`, { method: 'PATCH', body: { ...p.changes, via: 'ai' } }));
+    S.meta = await api('/api/meta'); p.done = 'Applied. Dashboard recalculated (see the impact banner).';
+  } else if (kind === 'task_update') {
+    await api(`/api/tasks/${p.task_id}`, { method: 'PATCH', body: { ...p.changes, via: 'ai' } }); p.done = 'Applied to the task'; toast('Task updated'); if (S.tab === 'execution') render();
+  } else {
+    await api('/api/tasks', { method: 'POST', body: p }); p.done = 'Saved to the Execution tracker'; toast('Task created'); if (S.tab === 'execution') render();
+  }
+}
+function proposalHtml(p, i, j) {
+  const kind = p.kind || 'task', money = v => (v == null ? '–' : inr(v));
+  let head, body, label = 'Confirm &amp; apply';
+  if (kind === 'campaign_change') {
+    head = 'Proposed campaign change (not applied)';
+    body = `<div><b>${esc(p.campaign_name)}</b></div>` + Object.entries(p.changes).map(([k, v]) => k === 'budget_inr' ? `<div class="small">Plan budget: ${money(p.current[k])} → <b>${money(v)}</b></div>` : `<div class="small">Status: ${esc(p.current[k])} → <b>${esc(v)}</b></div>`).join('');
+  } else if (kind === 'task_update') {
+    head = 'Proposed task update (not applied)';
+    body = `<div>#${p.task_id} ${esc(p.task_title)}</div>` + Object.entries(p.changes).map(([k, v]) => `<div class="small">${esc(k)}: ${esc(p.current[k] ?? '–')} → <b>${esc(v)}</b></div>`).join('');
+  } else {
+    head = 'Proposed task (not saved)'; label = 'Confirm &amp; create';
+    body = `<div>${esc(p.title)}</div><div class="small">Owner ${esc(p.owner_id || '–')} · due ${esc(p.due_date)} · ${esc(p.priority)} · ${esc(p.campaign_id || 'general')}</div>`;
+  }
+  return `<div class="prop"><div class="t">${head}</div>${body}<div class="small muted">${esc(p.evidence)}</div>
+  ${p.done ? `<div class="small"><b>${esc(p.done)}</b></div>` : `<div class="row"><button class="btn small blue" data-act="confirm" data-i="${i}" data-j="${j}">${label}</button><button class="btn small" data-act="dismiss" data-i="${i}" data-j="${j}">Dismiss</button></div>`}</div>`;
+}
 async function send(text) {
-  text = text.trim(); if (!text) return;
+  text = String(text || '').trim(); if (!text) return;
+  S.chat.forEach(m => { if (m.followups) m.followups = null; });
   S.chat.push({ role: 'user', content: text }); renderChat(); $('#co-input').value = '';
   const typing = { role: 'assistant', content: '…thinking' }; S.chat.push(typing); renderChat();
   try {
     const msgs = S.chat.filter(m => m !== typing).map(m => ({ role: m.role, content: m.content }));
     const r = await api('/api/chat', { method: 'POST', body: { messages: msgs, asof: S.asof } });
-    S.chat[S.chat.indexOf(typing)] = { role: 'assistant', content: r.reply, trace: r.tool_trace, proposals: r.proposals, note: r.note, unv: r.unverified_numbers, by: r.mode === 'offline' ? 'Offline analyst' : `${r.mode}${r.model ? ' · ' + r.model : ''}` };
+    S.chat[S.chat.indexOf(typing)] = { role: 'assistant', content: r.reply, trace: r.tool_trace, proposals: r.proposals, note: r.note, unv: r.unverified_numbers, followups: r.followups };
   } catch (e) { S.chat[S.chat.indexOf(typing)] = { role: 'assistant', content: 'Sorry, the copilot request failed: ' + e.message }; }
   renderChat();
 }
 function initCopilot() {
-  $('#co-chips').innerHTML = CHIPS.map(c => `<button type="button">${esc(c)}</button>`).join('');
-  $$('#co-chips button').forEach(b => b.onclick = () => send(b.textContent));
+  $('#co-chips').innerHTML = `<button type="button" class="wf-start" data-wfstart="1">▶ Guided workflow</button>` + CHIPS.map(c => `<button type="button">${esc(c)}</button>`).join('');
+  $$('#co-chips button').forEach(b => b.onclick = () => { if (b.dataset.wfstart) { S.wf = { done: [] }; renderChat(); } else send(b.textContent); });
   $('#co-form').onsubmit = e => { e.preventDefault(); send($('#co-input').value); };
   $('#co-input').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(e.target.value); } };
-  $('#co-clear').onclick = () => { S.chat = []; renderChat(); };
+  $('#co-clear').onclick = () => { S.chat = []; S.wf = null; renderChat(); };
   renderChat();
 }
 
@@ -310,5 +387,6 @@ function initCopilot() {
     const h = location.hash.slice(1); if (TABS.some(t => t[0] === h)) S.tab = h;
     initShell(); setAsof(S.asof, false); renderTabs(); initCopilot(); render();
     if (/[?&]copilot=1/.test(location.search)) toggleCopilot(true);
+    if (/[?&]workflow=1/.test(location.search)) { S.wf = { done: [] }; renderChat(); toggleCopilot(true); }
   } catch (e) { $('#main').innerHTML = `<div class="callout warn">Could not load: ${esc(e.message)}</div>`; }
 })();

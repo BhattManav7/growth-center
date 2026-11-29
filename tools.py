@@ -48,6 +48,18 @@ TOOLS = [
          "owner_id": {"type": "string", "description": "T03 Meera Iyer, T04 Arjun Verma, T05 Nisha Rao, T06 Dev Malhotra"},
          "due_date": {"type": "string", "description": "YYYY-MM-DD"}, "priority": {"type": "string", "enum": ["low", "medium", "high"]},
          "rationale": {"type": "string"}}, "required": ["title", "rationale"]}},
+    {"name": "diagnose_campaign",
+     "description": "Structured diagnosis of ONE campaign: every metric vs the portfolio median/best with rank and verdict, a decomposition of the cost-per-attendee gap into acquisition cost vs conversion-to-attendance, recent pace (last 3 vs previous 3 weeks), plus which statements are evidence and which are assumptions. Use for 'why is X performing badly / what is wrong with X / is X worth it'.",
+     "input_schema": {"type": "object", "properties": {"asof": {"type": "string"}, "campaign_id": {"type": "string"}}, "required": ["campaign_id"]}},
+    {"name": "propose_campaign_change",
+     "description": "Draft a change to a campaign (status active/paused/stopped and/or plan budget_inr). NOT applied: the user must confirm in the UI. Include the numbers that justify it in rationale.",
+     "input_schema": {"type": "object", "properties": {"campaign_id": {"type": "string"}, "status": {"type": "string", "enum": ["active", "paused", "stopped"]},
+                                                        "budget_inr": {"type": "number"}, "rationale": {"type": "string"}}, "required": ["campaign_id", "rationale"]}},
+    {"name": "propose_task_update",
+     "description": "Draft an update to an existing task (status todo/doing/done, due_date, owner_id, priority). NOT applied until the user confirms.",
+     "input_schema": {"type": "object", "properties": {"task_id": {"type": "integer"}, "status": {"type": "string", "enum": ["todo", "doing", "done"]}, "due_date": {"type": "string"},
+                                                        "owner_id": {"type": "string"}, "priority": {"type": "string", "enum": ["low", "medium", "high"]}, "rationale": {"type": "string"}},
+                      "required": ["task_id", "rationale"]}},
 ]
 
 
@@ -67,7 +79,7 @@ GROUNDING RULES:
 2. If the data cannot answer (WHY people abandon a form, UX/website causes, sponsors, Mumbai capacity, causal impact, demographics): say "The data can't answer that" in line 1, say what it CAN show, and suggest one test. Do not speculate.
 3. Metric rules: external people only; registration status = latest version on/before the as-of date; attendance = admitted + verified, distinct people; apply the as-of cutoff (no later outcome may appear before its date); spend = net ledger. Reach and anonymous counts are not unique people. Before the event, cost per attendee is a projection (confirmed x expected show-up) and is overstated early because registrations lag spend.
 4. Distinguish OFFICIAL targets (identified / registration / unique-visitor goals and the approved budget, versioned by date) from OUR PLAN targets (base 2,500 and stretch 3,000 attendees).
-5. Recommend concrete scale / change / stop moves with budget amounts when the data supports it. For execution call propose_task: it only DRAFTS; say "I drafted a task - confirm it in the card". Never claim a task was created.
+5. Recommend concrete scale / change / stop moves with budget amounts when the data supports it. For 'why is X bad / what is wrong with X' call diagnose_campaign and report: the verdict, the main driver (acquisition cost vs conversion) with its share, and what is EVIDENCE vs ASSUMPTION. To EXECUTE a decision call propose_task, propose_campaign_change (pause/resume/stop or plan budget) or propose_task_update: they only DRAFT; say "I drafted this - confirm it in the card". Never claim anything was created, changed or done.
 6. Follow-ups refer to earlier turns, but re-query when data or the as-of date may have changed.
 
 {data_dictionary_text()}"""
@@ -170,11 +182,55 @@ def _run_tool(name, args, ctx):
                     r = db.one(con, "SELECT owner_id FROM campaigns WHERE campaign_id=?", (camp,))
                     owner = r["owner_id"] if r else None
                 due = args.get("due_date") or (datetime.strptime(a, "%Y-%m-%d") + timedelta(days=7)).strftime("%Y-%m-%d")
-                prop = {"title": args["title"][:200], "description": args.get("description", ""), "campaign_id": camp, "owner_id": owner,
+                prop = {"kind": "task", "title": args["title"][:200], "description": args.get("description", ""), "campaign_id": camp, "owner_id": owner,
                         "due_date": due, "priority": args.get("priority", "medium"), "evidence": args.get("rationale", ""), "source": "ai"}
                 ctx.setdefault("proposals", []).append(prop)
                 return {"status": "pending_user_confirmation", "proposal": prop,
                         "note": "Draft only - NOT saved. The user must confirm it in the chat card."}
+            finally:
+                con.close()
+        if name == "diagnose_campaign":
+            con = db.connect()
+            try:
+                return A.diagnose(con, _asof(ctx, args), args.get("campaign_id"))
+            finally:
+                con.close()
+        if name == "propose_campaign_change":
+            con = db.connect()
+            try:
+                c = db.one(con, "SELECT * FROM campaigns WHERE campaign_id=?", (args.get("campaign_id"),))
+                if not c:
+                    return {"error": f"unknown campaign_id {args.get('campaign_id')}"}
+                changes = {}
+                if args.get("status") and args["status"] != c["status"]:
+                    if args["status"] not in ("active", "paused", "stopped"):
+                        return {"error": "status must be active, paused or stopped"}
+                    changes["status"] = args["status"]
+                if args.get("budget_inr") is not None and float(args["budget_inr"]) != float(c["budget_inr"] or 0):
+                    if float(args["budget_inr"]) < 0:
+                        return {"error": "budget_inr must be >= 0"}
+                    changes["budget_inr"] = float(args["budget_inr"])
+                if not changes:
+                    return {"error": "no change: the campaign already has these values"}
+                prop = {"kind": "campaign_change", "campaign_id": c["campaign_id"], "campaign_name": c["campaign_name"], "changes": changes,
+                        "current": {"status": c["status"], "budget_inr": c["budget_inr"]}, "evidence": args.get("rationale", ""), "source": "ai"}
+                ctx.setdefault("proposals", []).append(prop)
+                return {"status": "pending_user_confirmation", "proposal": prop, "note": "Draft only - NOT applied. The user must confirm it in the chat card."}
+            finally:
+                con.close()
+        if name == "propose_task_update":
+            con = db.connect()
+            try:
+                t = db.one(con, "SELECT * FROM tasks WHERE task_id=?", (args.get("task_id"),))
+                if not t:
+                    return {"error": f"unknown task_id {args.get('task_id')}"}
+                changes = {k: args[k] for k in ("status", "due_date", "owner_id", "priority") if args.get(k) and args[k] != t[k]}
+                if not changes:
+                    return {"error": "no change: the task already has these values"}
+                prop = {"kind": "task_update", "task_id": t["task_id"], "task_title": t["title"], "changes": changes,
+                        "current": {k: t[k] for k in changes}, "evidence": args.get("rationale", ""), "source": "ai"}
+                ctx.setdefault("proposals", []).append(prop)
+                return {"status": "pending_user_confirmation", "proposal": prop, "note": "Draft only - NOT applied. The user must confirm it in the chat card."}
             finally:
                 con.close()
         return {"error": f"unknown tool {name}"}
