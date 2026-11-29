@@ -11,15 +11,26 @@ A working command center for the attendee campaign: **analytics dashboard + camp
 ```bash
 cd growth-center
 python server.py            # http://localhost:8000   (Windows: double-click run.bat)
-python -m unittest discover -s tests -v    # 22 tests
+python -m unittest discover -s tests -v    # 32 tests
 ```
 
-`data/growth_original.db` ships pre-built; on first run it is copied to `data/growth.db` (the working copy you edit; **Data tab → Reset** restores the original).
+`data/growth_original.db` ships pre-built; on first run it is copied to `data/growth.db` (on Vercel: `/tmp`) (the working copy you edit; **Data tab → Reset** restores the original).
 To rebuild from the spreadsheet: `pip install pandas openpyxl && python scripts/seed.py`.
 
 **AI copilot.** Without a key it runs in *offline analyst* mode (fixed intent logic over the same live-data tools, labelled as such in the UI). For the full LLM copilot copy `.env.example` to `.env` and set `ANTHROPIC_API_KEY` **or** `GEMINI_API_KEY` (a free Google AI Studio key works). The key is read only by the server.
 
-**Deploy for a demo link.** `Procfile` is included (`web: python server.py`). On Render/Railway/Fly set `HOST=0.0.0.0` and the provider key as an environment variable. SQLite on a free host's ephemeral disk resets on redeploy (fine for a demo; the Reset button does the same on purpose).
+## Deploy on Vercel (GitHub -> Vercel, auto-redeploy on every push)
+
+The repo is Vercel-ready: `public/` is served statically, `api/index.py` is the Python function that handles every `/api/*` call, `vercel.json` wires them together. Vercel functions cannot keep a SQLite file, so **every edit (tasks, spend rows, registrations, targets, thresholds, campaign changes) is stored as an operation in a hosted Redis (Upstash)**; each function instance rebuilds its working copy from the bundled dataset plus that log (`store.py`). Without Redis the app still works but edits are lost when the instance recycles.
+
+1. **Import the repo:** Vercel dashboard -> Add New -> Project -> import `BhattManav7/growth-center`. Framework preset: *Other*. No build command, no output directory.
+2. **Add persistence:** project -> Storage -> Create/Connect **Upstash Redis** (Marketplace, free plan). Connecting it to the project adds `KV_REST_API_URL` and `KV_REST_API_TOKEN` automatically (`UPSTASH_REDIS_REST_URL/TOKEN` and `REDIS_REST_URL/TOKEN` are also read).
+3. **Add the AI key:** project -> Settings -> Environment Variables -> `GEMINI_API_KEY` (and optionally `GEMINI_MODEL`). Without it the offline analyst answers.
+4. **Deploy.** From then on: edit code -> `git commit` -> `git push` -> Vercel rebuilds and publishes automatically (about a minute). Pull requests get preview URLs.
+
+Notes: chat requests are budgeted to 45 s (`CHAT_BUDGET_S`) and the function `maxDuration` is 60 s, so a slow free-tier model falls back instead of timing out. A "Reset to original dataset" click clears the shared log for every visitor. Other hosts (Render/Railway/Fly) can run `python server.py` unchanged (`Procfile` included; set `HOST=0.0.0.0`).
+
+**Verified vs not:** the operation-log persistence (two simulated instances against a fake Upstash server: replay, convergence, interleaved writes, reset, store outage) and the WSGI entry point are covered by `tests/test_vercel.py`. A real Vercel deployment has not been run from this environment, so the first deploy may need small config tweaks (see the build/function logs).
 
 ## What the brief asked for -> where it is
 
@@ -91,7 +102,7 @@ Python stdlib (`http.server`, `sqlite3`, `urllib`), vanilla HTML/CSS/JS with han
 
 ## Testing
 
-`python -m unittest discover -s tests -v` (22 tests): independent re-computation of headline numbers; as-of leakage; exclusion of internal/test people; data edits flowing into metrics; threshold/status edits changing decisions; simulator reproducing the deck; SQL read-only enforcement (DELETE, UPDATE, DROP, PRAGMA, `sqlite_master`, multi-statement, CTE-DML all rejected); tasks not persisted until confirmed; task CRUD and validation; reset; offline chat answers, refusals, follow-ups and what-ifs; and the Anthropic tool-calling loop against a local stub server.
+`python -m unittest discover -s tests -v` (32 tests): independent re-computation of headline numbers; as-of leakage; exclusion of internal/test people; data edits flowing into metrics; threshold/status edits changing decisions; simulator reproducing the deck; SQL read-only enforcement (DELETE, UPDATE, DROP, PRAGMA, `sqlite_master`, multi-statement, CTE-DML all rejected); tasks not persisted until confirmed; task CRUD and validation; reset; offline chat answers, refusals, follow-ups and what-ifs; and the Anthropic tool-calling loop against a local stub server.
 
 ## Known limitations (honest list)
 

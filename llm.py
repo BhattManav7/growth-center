@@ -175,7 +175,12 @@ def chat(messages, asof):
             note = f"Anthropic call failed ({e}); answered by the offline analyst instead."
     elif mode == "gemini":
         errors = []
+        t_start = time.time()
+        budget = float(os.environ.get("CHAT_BUDGET_S", "45" if os.environ.get("VERCEL") else "120"))   # serverless functions have a hard time limit
         for mdl in gemini_models():
+            if time.time() - t_start > budget:
+                errors.append("time budget exhausted")
+                break
             if _COOL.get(mdl, 0) > time.time():
                 errors.append(f"{mdl}: cooling down after a recent failure")
                 continue

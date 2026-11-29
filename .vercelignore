@@ -1,0 +1,9 @@
+.env
+data/growth.db
+tests/
+scripts/
+__pycache__/
+*.pyc
+run.bat
+run.sh
+Procfile
