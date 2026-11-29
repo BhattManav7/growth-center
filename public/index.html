@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1342B0">
 <title>CampusFest Growth Center</title>
 <link rel="stylesheet" href="/style.css">
 </head>
@@ -22,13 +23,14 @@
   <div class="layout">
     <main id="main"></main>
     <aside id="copilot" class="copilot">
-      <div class="co-head"><div><b>AI Growth Copilot</b><small id="co-mode"></small></div><button id="co-clear" class="btn small">Clear</button></div>
+      <div class="co-head"><div><b>AI Growth Copilot</b><small id="co-mode"></small></div><div class="row" style="gap:6px"><button id="co-clear" class="btn small" type="button">Clear</button><button id="co-close" class="btn small co-close" type="button" aria-label="Close copilot">✕</button></div></div>
       <div id="co-msgs" class="co-msgs"></div>
       <div id="co-chips" class="co-chips"></div>
       <form id="co-form" class="co-form"><textarea id="co-input" rows="2" placeholder="Ask about the data, or say: create task to …"></textarea><button class="btn blue" type="submit">Send</button></form>
     </aside>
   </div>
 </div>
+<button id="co-fab" class="fab" type="button" aria-label="Open AI copilot">Ask AI</button>
 <div id="modal" class="modal hidden"></div>
 <div id="toast" class="toast hidden"></div>
 <script src="/app.js"></script>

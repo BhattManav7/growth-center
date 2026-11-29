@@ -48,14 +48,38 @@ function initShell() {
   di.onchange = () => di.value && setAsof(di.value);
   $('#jumps').innerHTML = [['Mid-campaign', '2025-03-20'], ['Pre-event', '2025-04-11'], ['After event', b.max]].map(([l, d]) => `<button class="btn small" data-d="${d}">${l}</button>`).join('');
   $$('#jumps button').forEach(x => x.onclick = () => setAsof(x.dataset.d));
-  $('#copilot-toggle').onclick = () => $('#copilot').classList.toggle('collapsed');
+  $('#copilot-toggle').onclick = () => toggleCopilot();
+  $('#co-fab').onclick = () => toggleCopilot(true);
+  $('#co-close').onclick = () => toggleCopilot(false);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#copilot').classList.contains('open')) toggleCopilot(false); });
   $('#co-mode').textContent = ({ anthropic: 'Claude · tool-calling on live data', gemini: 'Gemini · tool-calling on live data', offline: 'Offline analyst · live data, fixed logic' })[S.meta.llm_mode];
 }
 function setAsofSoft(d) { S.asof = d; $('#asof-date').value = d; setAsof(d, false); }
 
+/* Copilot: docked panel on desktop; slide-over opened by the floating button on tablets/phones. */
+const isSmall = () => window.matchMedia('(max-width:1100px)').matches;
+function toggleCopilot(force) {
+  const c = $('#copilot');
+  if (isSmall()) {
+    const open = force === undefined ? !c.classList.contains('open') : force;
+    c.classList.toggle('open', open); document.body.classList.toggle('noscroll', open);
+    if (open) setTimeout(() => { const b = $('#co-msgs'); b.scrollTop = b.scrollHeight; }, 50);
+  } else c.classList.toggle('collapsed', force === undefined ? undefined : !force);
+}
+window.addEventListener('resize', () => { if (!isSmall()) { $('#copilot').classList.remove('open'); document.body.classList.remove('noscroll'); } });
+
+/* Wide tables scroll sideways inside their card instead of stretching the page. */
+function wrapTables(root) {
+  $$('table', root).forEach(t => {
+    if (t.parentElement.classList.contains('tscroll')) return;
+    const w = document.createElement('div'); w.className = 'tscroll'; t.replaceWith(w); w.appendChild(t);
+  });
+}
+
 async function render() {
   const m = $('#main'); m.style.opacity = .6;
   try { await ({ overview, campaigns, decisions, execution, data: dataTab }[S.tab])(m); } catch (e) { m.innerHTML = `<div class="callout warn">Error: ${esc(e.message)}</div>`; }
+  wrapTables(m);
   m.style.opacity = 1;
 }
 
@@ -285,5 +309,6 @@ function initCopilot() {
     S.meta = await api('/api/meta'); S.asof = S.meta.default_asof;
     const h = location.hash.slice(1); if (TABS.some(t => t[0] === h)) S.tab = h;
     initShell(); setAsof(S.asof, false); renderTabs(); initCopilot(); render();
+    if (/[?&]copilot=1/.test(location.search)) toggleCopilot(true);
   } catch (e) { $('#main').innerHTML = `<div class="callout warn">Could not load: ${esc(e.message)}</div>`; }
 })();

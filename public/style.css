@@ -26,7 +26,8 @@ main{flex:1;min-width:0}
 .btn:hover{filter:brightness(.96)}.btn:disabled{opacity:.5;cursor:not-allowed}
 .grid{display:grid;gap:22px 16px}
 .g2{grid-template-columns:1fr 1fr}.g3{grid-template-columns:repeat(3,1fr)}.g6{grid-template-columns:repeat(6,1fr)}.g21{grid-template-columns:2fr 1fr}
-@media(max-width:1300px){.g6{grid-template-columns:repeat(3,1fr)}.g3,.g2,.g21{grid-template-columns:1fr}}
+.grid>*,.card,main{min-width:0}
+@media(max-width:1300px){.g6{grid-template-columns:repeat(3,minmax(0,1fr))}.g3,.g2,.g21{grid-template-columns:minmax(0,1fr)}}
 .card{position:relative;border:2px solid var(--blue);border-radius:var(--r);padding:26px 16px 14px;background:#fff;margin-top:12px}
 .chip{position:absolute;top:-14px;left:14px;background:var(--blue);color:#fff;border-radius:10px;padding:4px 12px;font-weight:700;font-size:14px;max-width:calc(100% - 28px)}
 .tile{background:var(--cream);border-radius:var(--r);padding:12px 14px}
@@ -91,5 +92,65 @@ label.f{display:flex;flex-direction:column;gap:3px;font-size:13px;font-weight:70
 .co-chips{display:flex;gap:6px;flex-wrap:wrap;padding:0 12px 6px}
 .co-chips button{border:1.5px solid var(--blue);background:#fff;color:var(--blue);border-radius:999px;padding:3px 10px;font-size:12px;cursor:pointer;font-weight:600}
 .co-form{display:flex;gap:8px;padding:8px 12px 12px;align-items:flex-end}.co-form textarea{flex:1;resize:none}
-@media(max-width:1100px){.layout{flex-direction:column}.copilot{width:100%;position:static;height:520px}}
 .copilot.collapsed{display:none}
+
+/* ---------------------------------------------------------------- responsive */
+body.noscroll{overflow:hidden}
+.tscroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.tscroll table{min-width:560px}
+.fab{display:none;position:fixed;right:14px;bottom:14px;z-index:30;border:0;background:var(--blue);color:#fff;font-weight:800;font-size:15px;border-radius:999px;padding:13px 18px;box-shadow:0 6px 18px rgba(19,66,176,.35);cursor:pointer}
+.co-close{display:none}
+input[type=range]{min-height:28px}
+
+/* tablet and below: the copilot becomes a slide-over panel opened from the floating button */
+@media(max-width:1100px){
+  .layout{display:block}
+  .fab{display:block}
+  body.noscroll .fab{display:none}
+  #copilot-toggle{display:none}
+  .copilot,.copilot.collapsed{display:none}
+  .copilot.open{display:flex;position:fixed;top:0;right:0;bottom:0;left:auto;width:min(440px,100vw);height:100vh;height:100dvh;min-height:0;border-radius:0;border-width:0 0 0 2px;z-index:50}
+  .copilot.open .co-head{border-radius:0}
+  .co-close{display:inline-block}
+  .tabs{min-width:0}
+}
+
+/* phones */
+@media(max-width:700px){
+  .copilot.open{width:100vw;border-width:0}
+  .top{padding:10px 12px 4px;gap:8px}
+  .brand{min-width:0;flex:1 1 100%}
+  .tabs{flex:1 1 100%;overflow-x:auto;flex-wrap:nowrap;padding-bottom:4px;scrollbar-width:none}
+  .tabs::-webkit-scrollbar{display:none}
+  .tab{flex:0 0 auto;min-width:92px;padding:9px 14px}
+  .asof{flex:1 1 100%;flex-wrap:wrap;gap:6px}
+  .asof input[type=date]{font-size:16px;flex:1;min-width:140px}
+  .jumps{flex-wrap:wrap;gap:6px}
+  .range-row{padding:0 12px 6px;flex-wrap:wrap;gap:2px}
+  .range-row input{flex:1 1 100%}
+  .range-row .note{white-space:normal}
+  .layout{padding:0 12px 88px}
+  .g6{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .grid{gap:18px 10px}
+  .tile{padding:10px 11px}.tile .v{font-size:24px}.tile .s{font-size:12px}
+  .card{padding:26px 12px 12px;border-radius:16px}
+  .chip{font-size:13px;padding:4px 10px}
+  table{font-size:13px}
+  th,td{padding:6px 6px}
+  .frow{grid-template-columns:minmax(0,1fr);gap:4px;margin:10px 0}
+  .goal .gl{flex-direction:column;gap:2px}
+  .sim-row{grid-template-columns:minmax(0,1fr) auto auto;gap:4px 10px}
+  .sim-row input.sl{grid-column:1/-1;grid-row:2}
+  .kan{grid-template-columns:minmax(0,1fr)}
+  .form{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .row.sb{align-items:flex-start}
+  .callout .row.sb{flex-direction:column;gap:6px}
+  input,select,textarea{font-size:16px}
+  .co-head{padding:12px}
+  .co-msgs{padding:8px}
+  .msg{max-width:100%}
+  .co-chips button{font-size:13px;padding:6px 12px}
+  .modal{padding:8px;align-items:flex-end}
+  .mbox{padding:20px 14px 14px;max-height:94vh;max-height:94dvh;border-radius:18px}
+  .toast{bottom:80px;max-width:92vw}
+}
